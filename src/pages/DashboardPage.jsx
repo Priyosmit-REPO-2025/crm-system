@@ -6,13 +6,18 @@ import {
   LifeBuoy,
   ArrowUpRight,
   Database,
+  RotateCcw,
   Clock,
   CheckCircle2,
   IndianRupee,
 } from 'lucide-react';
 import { DEAL_STAGES, LEAD_STATUSES } from '../data/seedData';
 import { formatCurrency, formatDate } from '../utils/formatters';
-import { seedSampleDataToFirestore } from '../services/crmService';
+import {
+  enableDemoData,
+  restoreCustomData,
+  isDemoDataLoaded,
+} from '../services/crmService';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
@@ -26,7 +31,9 @@ export default function DashboardPage({
 }) {
   const { user, isFirebaseConfigured } = useAuth();
   const { showToast } = useToast();
-  const [seeding, setSeeding] = useState(false);
+  const [togglingDemo, setTogglingDemo] = useState(false);
+
+  const demoActive = isDemoDataLoaded(leads, customers, deals, tickets);
 
   const metrics = useMemo(() => {
     const totalLeads = leads.length;
@@ -85,19 +92,22 @@ export default function DashboardPage({
       .slice(0, 5);
   }, [activities]);
 
-  const handleSeed = async () => {
-    setSeeding(true);
+  const handleToggleDemo = async () => {
+    setTogglingDemo(true);
     try {
-      await seedSampleDataToFirestore(user?.fullName);
-      showToast('Sample CRM records populated successfully!', 'success');
+      if (demoActive) {
+        await restoreCustomData(user?.fullName);
+        showToast('Demo data cleared — your custom CRM data has been restored!', 'info');
+      } else {
+        await enableDemoData(user?.fullName);
+        showToast('Demo CRM data loaded! Click again anytime to restore your custom data.', 'success');
+      }
     } catch (err) {
-      showToast(err.message || 'Could not seed data.', 'error');
+      showToast(err.message || 'Could not toggle demo data.', 'error');
     } finally {
-      setSeeding(false);
+      setTogglingDemo(false);
     }
   };
-
-  const isEmpty = leads.length === 0 && customers.length === 0 && deals.length === 0;
 
   return (
     <div className="page-container animate-fade-up">
@@ -109,15 +119,24 @@ export default function DashboardPage({
           </p>
         </div>
         <div className="header-actions">
-          {(isEmpty || !isFirebaseConfigured || user?.role === 'Administrator') && (
+          {(user?.role === 'Administrator' || !isFirebaseConfigured) && (
             <button
               type="button"
-              className="btn-secondary"
-              onClick={handleSeed}
-              disabled={seeding}
+              className={demoActive ? 'btn-chip-success' : 'btn-secondary'}
+              onClick={handleToggleDemo}
+              disabled={togglingDemo}
+              style={{ padding: '9px 15px', fontSize: '0.87rem' }}
             >
-              <Database size={16} />
-              <span>{seeding ? 'Populating...' : isEmpty ? 'Load Sample CRM Data' : 'Reset Demo Data'}</span>
+              {demoActive ? <RotateCcw size={16} /> : <Database size={16} />}
+              <span>
+                {togglingDemo
+                  ? demoActive
+                    ? 'Restoring My Data...'
+                    : 'Loading Demo Data...'
+                  : demoActive
+                    ? 'Exit Demo & Restore My Data'
+                    : 'Load Demo Data'}
+              </span>
             </button>
           )}
           {user?.role !== 'Support Agent' && (

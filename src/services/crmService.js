@@ -21,6 +21,11 @@ import {
 } from '../data/seedData';
 
 const STORAGE_PREFIX = 'pulsecrm_v1_';
+const DEMO_ACTIVE_KEY = 'pulsecrm_v1_demo_active';
+const CUSTOM_BACKUP_KEY = 'pulsecrm_v1_custom_backup';
+
+const DATA_COLLECTIONS = ['leads', 'customers', 'deals', 'activities', 'tickets'];
+
 const DEFAULT_DATA = {
   users: INITIAL_USERS,
   leads: INITIAL_LEADS,
@@ -31,7 +36,10 @@ const DEFAULT_DATA = {
   auditLogs: INITIAL_AUDIT_LOGS,
 };
 
-// Simple in-memory event bus so localStorage updates feel real-time like Firestore onSnapshot
+const DEMO_DOC_IDS = new Set(
+  DATA_COLLECTIONS.flatMap((col) => (DEFAULT_DATA[col] || []).map((item) => item.id))
+);
+
 const localListeners = {};
 
 function getLocalCollection(name) {
@@ -76,7 +84,6 @@ export function subscribeCollection(name, callback) {
     );
   }
 
-  // Local Demo Mode subscription
   if (!localListeners[name]) localListeners[name] = new Set();
   localListeners[name].add(callback);
   const current = getLocalCollection(name);
@@ -162,32 +169,114 @@ export async function logAudit(action, entityType, performedBy) {
 }
 
 /**
- * Populates Firestore with realistic sample CRM records (leads, customers, deals,
- * activities, tickets, audit logs) so the live Firebase demo looks rich immediately.
+ * Checks whether Demo Data is currently active (saved flag or detected demo IDs).
  */
-export async function seedSampleDataToFirestore(performedBy) {
+export function isDemoDataLoaded(leads = [], customers = [], deals = [], tickets = []) {
+  const flag = localStorage.getItem(DEMO_ACTIVE_KEY);
+  if (flag === 'true') return true;
+  if (flag === 'false') return false;
+  return [...leads, ...customers, ...deals, ...tickets].some((item) =>
+    DEMO_DOC_IDS.has(item.id)
+  );
+}
+
+/**
+ * Backs up current custom CRM records and loads the clean Demo dataset.
+ */
+export async function enableDemoData(performedBy) {
   if (!isFirebaseConfigured || !db) {
-    // Reset local storage demo data cleanly
-    Object.keys(DEFAULT_DATA).forEach((col) => {
-      if (col !== 'users') {
-        saveLocalCollection(col, DEFAULT_DATA[col]);
+    const backup = {};
+    DATA_COLLECTIONS.forEach((col) => {
+      backup[col] = getLocalCollection(col).filter((item) => !DEMO_DOC_IDS.has(item.id));
+    });
+    localStorage.setItem(CUSTOM_BACKUP_KEY, JSON.stringify(backup));
+    DATA_COLLECTIONS.forEach((col) => {
+      saveLocalCollection(col, DEFAULT_DATA[col]);
+    });
+    localStorage.setItem(DEMO_ACTIVE_KEY, 'true');
+    return { demoActive: true, mode: 'local' };
+  }
+
+  const backup = {};
+  const batch = writeBatch(db);
+
+  for (const colName of DATA_COLLECTIONS) {
+    const snap = await getDocs(collection(db, colName));
+    backup[colName] = [];
+    snap.forEach((docSnap) => {
+      const data = docSnap.data();
+      if (!DEMO_DOC_IDS.has(docSnap.id)) {
+        backup[colName].push({ id: docSnap.id, ...data });
+      }
+      batch.delete(doc(db, colName, docSnap.id));
+    });
+
+    for (const item of DEFAULT_DATA[colName]) {
+      const { id, ...data } = item;
+      batch.set(doc(db, colName, id), data);
+    }
+  }
+
+  localStorage.setItem(CUSTOM_BACKUP_KEY, JSON.stringify(backup));
+  await batch.commit();
+  localStorage.setItem(DEMO_ACTIVE_KEY, 'true');
+  await logAudit('Loaded Demo CRM dataset (custom records backed up)', 'System', performedBy);
+  return { demoActive: true, mode: 'firebase' };
+}
+
+/**
+ * Erases Demo records and restores the user's previously backed-up custom CRM records.
+ */
+export async function restoreCustomData(performedBy) {
+  const rawBackup = localStorage.getItem(CUSTOM_BACKUP_KEY);
+  let backup = null;
+  if (rawBackup) {
+    try {
+      backup = JSON.parse(rawBackup);
+    } catch {
+      backup = null;
+    }
+  }
+
+  if (!isFirebaseConfigured || !db) {
+    DATA_COLLECTIONS.forEach((col) => {
+      if (backup && Array.isArray(backup[col])) {
+        saveLocalCollection(col, backup[col]);
+      } else {
+        const customOnly = getLocalCollection(col).filter((item) => !DEMO_DOC_IDS.has(item.id));
+        saveLocalCollection(col, customOnly);
       }
     });
-    return { seeded: true, mode: 'local' };
+    localStorage.setItem(DEMO_ACTIVE_KEY, 'false');
+    return { demoActive: false, mode: 'local' };
   }
 
   const batch = writeBatch(db);
-  const collectionsToSeed = ['leads', 'customers', 'deals', 'activities', 'tickets', 'auditLogs'];
 
-for (const colName of collectionsToSeed) {
-  // Delete existing test records in the collection
-  const snap = await getDocs(collection(db, colName));
-  snap.forEach((docSnap) => {
-    batch.delete(doc(db, colName, docSnap.id));
-  });
-  // Re-insert the clean default CRM sample records
-  for (const item of DEFAULT_DATA[colName]) {
-    const { id, ...data } = item;
-    batch.set(doc(db, colName, id), data);
+  for (const colName of DATA_COLLECTIONS) {
+    const snap = await getDocs(collection(db, colName));
+    if (backup && Array.isArray(backup[colName])) {
+      snap.forEach((docSnap) => {
+        batch.delete(doc(db, colName, docSnap.id));
+      });
+      for (const item of backup[colName]) {
+        const { id, ...data } = item;
+        batch.set(doc(db, colName, id), data);
+      }
+    } else {
+      // First-time cleanup if demo data existed before a backup was saved
+      snap.forEach((docSnap) => {
+        if (DEMO_DOC_IDS.has(docSnap.id)) {
+          batch.delete(doc(db, colName, docSnap.id));
+        }
+      });
+    }
   }
+
+  await batch.commit();
+  localStorage.setItem(DEMO_ACTIVE_KEY, 'false');
+  await logAudit('Cleared Demo data and restored original custom CRM records', 'System', performedBy);
+  return { demoActive: false, mode: 'firebase' };
 }
+
+export const seedSampleDataToFirestore = enableDemoData;
