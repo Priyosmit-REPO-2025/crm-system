@@ -5,4 +5,4 @@ GitHub Repository URL:
 https://github.com/Priyosmit-REPO-2025/crm-system
 
 Live Hosted Prototype URL (GitHub Pages):
-https://Priyosmit-REPO-2025.github.io/crm-system/
+https://priyosmit-repo-2025.github.io/crm-system/
