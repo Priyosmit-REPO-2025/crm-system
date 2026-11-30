@@ -179,16 +179,15 @@ export async function seedSampleDataToFirestore(performedBy) {
   const batch = writeBatch(db);
   const collectionsToSeed = ['leads', 'customers', 'deals', 'activities', 'tickets', 'auditLogs'];
 
-  for (const colName of collectionsToSeed) {
-    const snap = await getDocs(collection(db, colName));
-    if (snap.empty) {
-      for (const item of DEFAULT_DATA[colName]) {
-        const { id, ...data } = item;
-        batch.set(doc(db, colName, id), data);
-      }
-    }
+for (const colName of collectionsToSeed) {
+  // Delete existing test records in the collection
+  const snap = await getDocs(collection(db, colName));
+  snap.forEach((docSnap) => {
+    batch.delete(doc(db, colName, docSnap.id));
+  });
+  // Re-insert the clean default CRM sample records
+  for (const item of DEFAULT_DATA[colName]) {
+    const { id, ...data } = item;
+    batch.set(doc(db, colName, id), data);
   }
-  await batch.commit();
-  await logAudit('Seeded sample CRM dataset into Cloud Firestore', 'System', performedBy);
-  return { seeded: true, mode: 'firebase' };
 }

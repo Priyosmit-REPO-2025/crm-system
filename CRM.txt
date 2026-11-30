@@ -2,7 +2,7 @@ Customer Relationship Management (CRM) System
 Prepared by: Priyosmit Polley
 
 GitHub Repository URL:
-https://github.com/YOUR_GITHUB_USERNAME/crm-system
+https://github.com/Priyosmit-REPO-2025/crm-system
 
 Live Hosted Prototype URL (GitHub Pages):
-https://YOUR_GITHUB_USERNAME.github.io/crm-system/
+https://Priyosmit-REPO-2025.github.io/crm-system/

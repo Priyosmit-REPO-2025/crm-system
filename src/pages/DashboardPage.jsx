@@ -109,7 +109,7 @@ export default function DashboardPage({
           </p>
         </div>
         <div className="header-actions">
-          {(isEmpty || !isFirebaseConfigured) && (
+          {(isEmpty || !isFirebaseConfigured || user?.role === 'Administrator') && (
             <button
               type="button"
               className="btn-secondary"
